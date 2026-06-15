@@ -1,0 +1,230 @@
+/*-----------------------------------------------------------------------*/
+/* Low level disk I/O module adaptado para Nios II (Altera Avalon SPI)   */
+/*-----------------------------------------------------------------------*/
+
+#include "ff.h"
+#include "diskio.h"
+#include "system.h"
+#include "altera_avalon_spi_regs.h"
+#include "altera_avalon_pio_regs.h" // Control manual del pin CS (pio_0)
+#include "io.h"
+#include <unistd.h>
+#include <stdio.h> // AÑADIDO: Para los printf de depuración
+
+#define CMD0   (0)
+#define CMD8   (8)
+#define CMD17  (17)
+#define CMD24  (24)
+#define CMD55  (55)
+#define ACMD41 (41)
+
+/* ======================================================================
+ * FUNCIONES PUENTE CON EL HARDWARE DE LA FPGA
+ * ====================================================================== */
+
+/* Función para enviar y recibir 1 byte por SPI simultáneamente con TIMEOUT */
+static BYTE xchg_spi (BYTE dat) {
+    long timeout = 100000;
+
+    /* Esperar a que el hardware SPI esté listo para transmitir */
+    while (!(IORD_ALTERA_AVALON_SPI_STATUS(SPI_SD_BASE) & ALTERA_AVALON_SPI_STATUS_TRDY_MSK)) {
+        if (--timeout == 0) {
+            printf("[CRITICAL] Hardware SPI no responde al transmitir.\n");
+            return 0xFF;
+        }
+    }
+
+    IOWR_ALTERA_AVALON_SPI_TXDATA(SPI_SD_BASE, dat);
+
+    timeout = 100000;
+    /* Esperar a que el hardware SPI termine de recibir */
+    while (!(IORD_ALTERA_AVALON_SPI_STATUS(SPI_SD_BASE) & ALTERA_AVALON_SPI_STATUS_RRDY_MSK)) {
+        if (--timeout == 0) {
+            printf("[CRITICAL] Hardware SPI no responde al recibir.\n");
+            return 0xFF;
+        }
+    }
+
+    return IORD_ALTERA_AVALON_SPI_RXDATA(SPI_SD_BASE);
+}
+
+/* Bajar CS (Seleccionar Tarjeta) usando el nuevo PIO */
+static void CS_LOW(void) {
+    IOWR_ALTERA_AVALON_PIO_DATA(PIO_0_BASE, 0);
+}
+
+/* Subir CS (Deseleccionar Tarjeta) usando el nuevo PIO */
+static void CS_HIGH(void) {
+    IOWR_ALTERA_AVALON_PIO_DATA(PIO_0_BASE, 1);
+    xchg_spi(0xFF); /* Reloj extra Dummy para asegurar que el pin suba físicamente en la línea */
+}
+
+/* Función para mandar un comando a la SD */
+static BYTE send_cmd (BYTE cmd, DWORD arg) {
+    BYTE n, res;
+
+    if (cmd & 0x80) {
+        cmd &= 0x7F;
+        res = send_cmd(CMD55, 0);
+        if (res > 1) return res;
+    }
+
+    /* Dummy de preparación antes del comando */
+    xchg_spi(0xFF);
+
+    /* Send command packet */
+    xchg_spi(0x40 | cmd);
+    xchg_spi((BYTE)(arg >> 24));
+    xchg_spi((BYTE)(arg >> 16));
+    xchg_spi((BYTE)(arg >> 8));
+    xchg_spi((BYTE)arg);
+
+    /* Valid CRC para CMD0 y CMD8 */
+    n = 0x01;
+    if (cmd == CMD0) n = 0x95;
+    if (cmd == CMD8) n = 0x87;
+    xchg_spi(n);
+
+    if (cmd == 12) xchg_spi(0xFF);
+    n = 10;
+    do {
+        res = xchg_spi(0xFF);
+    } while ((res & 0x80) && --n);
+
+    return res;
+}
+
+/* ======================================================================
+ * FUNCIONES REQUERIDAS POR FATFS
+ * ====================================================================== */
+
+DSTATUS disk_status (BYTE pdrv) {
+    if (pdrv != 0) return STA_NOINIT;
+    return 0;
+}
+
+/* Inicialización con rastreador de errores y protección anticongelamiento */
+DSTATUS disk_initialize (BYTE pdrv) {
+    BYTE n, cmd, ty, ocr[4];
+    long timeout;
+
+    if (pdrv != 0) return STA_NOINIT;
+
+    usleep(10000); /* Tiempo para que el voltaje se estabilice */
+
+    /* EL TRUCO VITAL: 80 pulsos con CS ALTO para despertar la tarjeta */
+    CS_HIGH();
+    for (n = 10; n; n--) xchg_spi(0xFF);
+
+    CS_LOW(); /* Iniciamos la secuencia de comandos con la SD */
+    ty = 0;
+
+    printf("  -> Intentando enviar CMD0 (Reset)...\n");
+    if (send_cmd(CMD0, 0) == 1) {
+        printf("  -> CMD0 OK. Enviando CMD8 (Chequeo de voltaje)...\n");
+        if (send_cmd(CMD8, 0x1AA) == 1) {
+            for (n = 0; n < 4; n++) ocr[n] = xchg_spi(0xFF);
+            if (ocr[2] == 0x01 && ocr[3] == 0xAA) {
+                printf("  -> Tarjeta SDHC detectada. Iniciando ACMD41...\n");
+                timeout = 10000;
+
+                /* BUCLE DE ESPERA CON TIMEOUT PARA EVITAR CONGELAMIENTO */
+                while (send_cmd(ACMD41, 1UL << 30) && --timeout) { usleep(100); }
+
+                if (timeout == 0) {
+                    printf("  -> [ERROR] ACMD41 se quedo atascado (Timeout).\n");
+                } else if (send_cmd(58, 0) == 0) {
+                    for (n = 0; n < 4; n++) ocr[n] = xchg_spi(0xFF);
+                    ty = (ocr[0] & 0x40) ? 2 : 1;
+                }
+            }
+        } else {
+            printf("  -> Tarjeta V1 o CMD8 rechazado. Intentando ACMD41 heredado...\n");
+            cmd = (send_cmd(ACMD41, 0) <= 1) ? ACMD41 : 1;
+            timeout = 10000;
+            while (send_cmd(cmd, 0) && --timeout) { usleep(100); }
+            if (timeout == 0) printf("  -> [ERROR] ACMD41/CMD1 se quedo atascado.\n");
+        }
+    } else {
+        printf("  -> [ERROR] La tarjeta ignoro el CMD0 (No responde o no esta conectada).\n");
+    }
+
+    CS_HIGH(); /* Liberar bus al terminar la inicialización */
+
+    if (ty) return 0;
+    return STA_NOINIT;
+}
+
+DRESULT disk_read (BYTE pdrv, BYTE *buff, LBA_t sector, UINT count) {
+    long timeout;
+
+    if (pdrv != 0 || count == 0) return RES_PARERR;
+
+    if (count == 1) {
+        CS_LOW(); /* Tomar bus */
+        if (send_cmd(CMD17, sector) == 0) {
+            timeout = 100000;
+            /* Esperar al token de inicio de datos (0xFE), con timeout */
+            while (xchg_spi(0xFF) != 0xFE) {
+                 if (--timeout == 0) {
+                     printf("  -> [ERROR] Timeout esperando token 0xFE en lectura.\n");
+                     CS_HIGH();
+                     return RES_ERROR;
+                 }
+            }
+            for (int i = 0; i < 512; i++) buff[i] = xchg_spi(0xFF);
+            xchg_spi(0xFF); xchg_spi(0xFF); /* Descartar CRC */
+            CS_HIGH(); /* Liberar bus */
+            return RES_OK;
+        }
+        CS_HIGH();
+    }
+    return RES_ERROR;
+}
+
+DRESULT disk_write (BYTE pdrv, const BYTE *buff, LBA_t sector, UINT count) {
+    long timeout;
+
+    if (pdrv != 0 || count == 0) return RES_PARERR;
+
+    if (count == 1) {
+        CS_LOW(); /* Tomar bus */
+        if (send_cmd(CMD24, sector) == 0) {
+            xchg_spi(0xFF);
+            xchg_spi(0xFE);
+
+            for (int i = 0; i < 512; i++) xchg_spi(buff[i]);
+            xchg_spi(0xFF); xchg_spi(0xFF);
+
+            if ((xchg_spi(0xFF) & 0x1F) == 0x05) {
+                timeout = 1000000;
+                /* Esperar a que termine de grabar, con timeout */
+                while (xchg_spi(0xFF) == 0) {
+                    if (--timeout == 0) {
+                         printf("  -> [ERROR] Timeout esperando fin de escritura.\n");
+                         CS_HIGH();
+                         return RES_ERROR;
+                    }
+                }
+                CS_HIGH(); /* Liberar bus */
+                return RES_OK;
+            }
+        }
+        CS_HIGH();
+    }
+    return RES_ERROR;
+}
+
+DRESULT disk_ioctl (BYTE pdrv, BYTE cmd, void *buff) {
+    if (pdrv != 0) return RES_PARERR;
+    return RES_OK;
+}
+
+DWORD get_fattime (void) {
+    return    ((DWORD)(2024 - 1980) << 25)
+            | ((DWORD)1 << 21)
+            | ((DWORD)1 << 16)
+            | ((DWORD)0 << 11)
+            | ((DWORD)0 << 5)
+            | ((DWORD)0 >> 1);
+}

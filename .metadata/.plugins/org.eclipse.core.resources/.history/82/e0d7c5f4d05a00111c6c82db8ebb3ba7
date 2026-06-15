@@ -1,0 +1,117 @@
+#include <stdio.h>
+#include <unistd.h>
+#include "system.h"
+#include "altera_avalon_i2c.h"
+#include "sys/alt_irq.h"
+#include "altera_avalon_timer_regs.h"
+#include "io.h"
+
+#define SHT31_ADDR 0x44
+#define ADXL345_ADDR 0x53
+
+/* ==========================================
+ * ESTRUCTURA DE LA MEMORIA COMPARTIDA
+ * ========================================== */
+typedef struct {
+    volatile int bandera_datos_listos; // 1 = Core 1 escribio datos, 0 = Core 3 ya los leyo
+    float temperatura;
+    float humedad;
+    short accel_x;
+    short accel_y;
+    short accel_z;
+} BioprotecData;
+
+// Apuntamos a la direccion base que nos dio Qsys para la memoria compartida
+volatile BioprotecData* memoria_compartida = (BioprotecData*) SHARED_MEMORY_BASE;
+
+volatile int timer_flag = 0;
+
+/* ==========================================
+ * RUTINA DE INTERRUPCION DEL TIMER (200ms)
+ * ========================================== */
+static void timer_isr(void* context) {
+    // Limpiamos la interrupcion del timer
+    IOWR_ALTERA_AVALON_TIMER_STATUS(TIMER_0_BASE, 0);
+    timer_flag = 1;
+}
+
+int main()
+{
+    printf("Iniciando SoC Multicore (Comunicacion por RAM Compartida)... \n");
+
+    // Inicializar memoria compartida (mesa limpia)
+    memoria_compartida->bandera_datos_listos = 0;
+
+    // Abrir perifericos I2C
+    ALT_AVALON_I2C_DEV_t *i2c_sht  = alt_avalon_i2c_open(I2C_0_NAME);
+    ALT_AVALON_I2C_DEV_t *i2c_adxl = alt_avalon_i2c_open(I2C_1_NAME);
+
+    alt_avalon_i2c_master_target_set(i2c_sht, SHT31_ADDR);
+    alt_avalon_i2c_master_target_set(i2c_adxl, ADXL345_ADDR);
+
+    // Setup inicial ADXL345 (Modo medicion)
+    alt_u8 init_adxl[2] = {0x2D, 0x08};
+    alt_avalon_i2c_master_tx(i2c_adxl, init_adxl, 2, ALT_AVALON_I2C_NO_INTERRUPTS);
+
+    // Disparar primera medicion del SHT31 (High Repeatability)
+    alt_u8 cmd_sht[2] = {0x24, 0x00};
+    alt_avalon_i2c_master_tx(i2c_sht, cmd_sht, 2, ALT_AVALON_I2C_NO_INTERRUPTS);
+    usleep(15000);
+
+    alt_u8 cmd_adxl[1] = {0x32};
+    alt_u8 rx_sht[6];
+    alt_u8 rx_adxl[6];
+
+    // Registrar e iniciar el Timer
+    alt_ic_isr_register(TIMER_0_IRQ_INTERRUPT_CONTROLLER_ID, TIMER_0_IRQ, timer_isr, NULL, 0);
+
+    IOWR_ALTERA_AVALON_TIMER_CONTROL(TIMER_0_BASE,
+        ALTERA_AVALON_TIMER_CONTROL_ITO_MSK |
+        ALTERA_AVALON_TIMER_CONTROL_CONT_MSK |
+        ALTERA_AVALON_TIMER_CONTROL_START_MSK
+    );
+
+    printf("Sistema activo. Leyendo sensores y publicando en RAM...\n\n");
+
+    while (1)
+    {
+        /* ---------------------------------------------------------
+         * TAREA PRINCIPAL (Disparada por el Timer)
+         * --------------------------------------------------------- */
+        if (timer_flag == 1)
+        {
+            timer_flag = 0;
+
+            // Solo sobreescribimos si el otro Core ya leyo los datos anteriores
+            if (memoria_compartida->bandera_datos_listos == 0) {
+
+                // 1. LEER SHT31 (Temperatura)
+                if (alt_avalon_i2c_master_rx(i2c_sht, rx_sht, 6, ALT_AVALON_I2C_NO_INTERRUPTS) == ALT_AVALON_I2C_SUCCESS) {
+                    alt_u16 temp_raw = (rx_sht[0] << 8) | rx_sht[1];
+                    memoria_compartida->temperatura = -45.0 + (175.0 * ((float)temp_raw / 65535.0));
+                }
+
+                // 2. DISPARAR SIGUIENTE MEDICIÓN SHT31
+                alt_avalon_i2c_master_tx(i2c_sht, cmd_sht, 2, ALT_AVALON_I2C_NO_INTERRUPTS);
+
+                // 3. LEER ADXL345 (Aceleracion X, Y, Z)
+                alt_avalon_i2c_master_tx(i2c_adxl, cmd_adxl, 1, ALT_AVALON_I2C_NO_INTERRUPTS);
+                if (alt_avalon_i2c_master_rx(i2c_adxl, rx_adxl, 6, ALT_AVALON_I2C_NO_INTERRUPTS) == ALT_AVALON_I2C_SUCCESS) {
+                    memoria_compartida->accel_x = (short)((rx_adxl[1] << 8) | rx_adxl[0]);
+                    memoria_compartida->accel_y = (short)((rx_adxl[3] << 8) | rx_adxl[2]);
+                    memoria_compartida->accel_z = (short)((rx_adxl[5] << 8) | rx_adxl[4]);
+                }
+
+                // Imprimir de forma local en el Core 1 para confirmar (Opcional, puedes comentarlo luego)
+                int t_ent = (int)memoria_compartida->temperatura;
+                int t_dec = (int)((memoria_compartida->temperatura - t_ent) * 100);
+                printf("[CORE 1] Escribio RAM -> Temp: %d.%02d C | X: %d\n", t_ent, t_dec, memoria_compartida->accel_x);
+
+                // 4. AVISAR A LOS OTROS CORES (Levantar la bandera)
+                memoria_compartida->bandera_datos_listos = 1;
+            }
+        }
+    }
+
+    return 0;
+}

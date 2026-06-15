@@ -1,0 +1,181 @@
+/*
+ * CORE 3: Enlace SPI Master -> ESP32-S3 (Prueba Eco) + OLED SSD1306
+ */
+
+#include <stdio.h>
+#include <stdint.h>
+#include <unistd.h>
+#include "system.h"
+#include "altera_avalon_spi_regs.h"
+#include "altera_avalon_spi.h"
+#include "altera_avalon_pio_regs.h"
+#include "altera_avalon_mutex.h"
+#include "altera_avalon_i2c.h"  // <--- LIBRERÍA AGREGADA PARA EL I2C DE LA PANTALLA
+#include "io.h"
+
+// --- DEFINICIONES Y FUNCIONES PARA LA PANTALLA OLED SSD1306 ---
+#define OLED_I2C_ADDR 0x3C // Dirección I2C estándar de las pantallas OLED SSD1306
+
+// Enviar un comando de configuración a la pantalla
+void oled_send_cmd(ALT_AVALON_I2C_DEV_t *i2c_dev, uint8_t cmd) {
+    uint8_t buffer[2];
+    buffer[0] = 0x00; // Byte de control: 0x00 indica que el siguiente byte es un COMANDO
+    buffer[1] = cmd;
+    alt_avalon_i2c_master_target_set(i2c_dev, OLED_I2C_ADDR);
+    alt_avalon_i2c_master_tx(i2c_dev, buffer, 2, ALT_AVALON_I2C_NO_INTERRUPTS);
+}
+
+// Enviar datos visuales (píxeles) a la memoria de la pantalla
+void oled_send_data(ALT_AVALON_I2C_DEV_t *i2c_dev, uint8_t data) {
+    uint8_t buffer[2];
+    buffer[0] = 0x40; // Byte de control: 0x40 indica que el siguiente byte es DATO (píxeles)
+    buffer[1] = data;
+    alt_avalon_i2c_master_target_set(i2c_dev, OLED_I2C_ADDR);
+    alt_avalon_i2c_master_tx(i2c_dev, buffer, 2, ALT_AVALON_I2C_NO_INTERRUPTS);
+}
+
+// Secuencia de inicialización para encender el panel SSD1306
+void oled_init(ALT_AVALON_I2C_DEV_t *i2c_dev) {
+    oled_send_cmd(i2c_dev, 0xAE); // Apagar display
+    oled_send_cmd(i2c_dev, 0x20); // Configurar modo de direccionamiento de memoria
+    oled_send_cmd(i2c_dev, 0x10); // Modo de direccionamiento por páginas
+    oled_send_cmd(i2c_dev, 0xB0); // Dirección de inicio de página
+    oled_send_cmd(i2c_dev, 0xC8); // Dirección de escaneo (voltear verticalmente)
+    oled_send_cmd(i2c_dev, 0x00); // Dirección de columna (parte baja)
+    oled_send_cmd(i2c_dev, 0x10); // Dirección de columna (parte alta)
+    oled_send_cmd(i2c_dev, 0x40); // Dirección de línea de inicio
+    oled_send_cmd(i2c_dev, 0x81); // Control de contraste
+    oled_send_cmd(i2c_dev, 0xFF); // Contraste máximo
+    oled_send_cmd(i2c_dev, 0xA1); // Re-mapeo de segmentos (voltear horizontalmente)
+    oled_send_cmd(i2c_dev, 0xA6); // Modo de display normal (no invertido)
+    oled_send_cmd(i2c_dev, 0xA8); // Ratio de multiplexado
+    oled_send_cmd(i2c_dev, 0x3F); // 1/64 duty (para pantallas 128x64)
+    oled_send_cmd(i2c_dev, 0xA4); // La salida sigue el contenido de la RAM
+    oled_send_cmd(i2c_dev, 0xD3); // Desplazamiento del display
+    oled_send_cmd(i2c_dev, 0x00); // Sin desplazamiento
+    oled_send_cmd(i2c_dev, 0xD5); // Ratio del reloj del oscilador
+    oled_send_cmd(i2c_dev, 0xF0); // Frecuencia máxima
+    oled_send_cmd(i2c_dev, 0xD9); // Periodo de pre-carga
+    oled_send_cmd(i2c_dev, 0x22);
+    oled_send_cmd(i2c_dev, 0xDA); // Configuración de pines COM
+    oled_send_cmd(i2c_dev, 0x12);
+    oled_send_cmd(i2c_dev, 0xDB); // Nivel VCOMH
+    oled_send_cmd(i2c_dev, 0x20);
+    oled_send_cmd(i2c_dev, 0x8D); // Configuración del Charge Pump
+    oled_send_cmd(i2c_dev, 0x14); // Habilitar Charge Pump (necesario para generar voltaje del panel)
+    oled_send_cmd(i2c_dev, 0xAF); // ENCENDER PANTALLA
+}
+
+// Llenar toda la pantalla con un patrón específico (0x00 limpia, 0xFF llena todo de blanco)
+void oled_fill(ALT_AVALON_I2C_DEV_t *i2c_dev, uint8_t pattern) {
+    for (uint8_t page = 0; page < 8; page++) {
+        oled_send_cmd(i2c_dev, 0xB0 + page); // Seleccionar página (0 a 7)
+        oled_send_cmd(i2c_dev, 0x00);        // Columna inferior
+        oled_send_cmd(i2c_dev, 0x10);        // Columna superior
+        for (uint8_t col = 0; col < 128; col++) {
+            oled_send_data(i2c_dev, pattern); // Dibujar columnas
+        }
+    }
+}
+// --------------------------------------------------------------
+
+
+typedef struct {
+    volatile unsigned int contador_muestras;
+    float temperatura;
+    float humedad;
+    short accel_x;
+    short accel_y;
+    short accel_z;
+    unsigned int ppg_rojo;
+    unsigned int ppg_ir;
+} BioprotecData;
+
+volatile BioprotecData* memoria_compartida = (BioprotecData*) SHARED_MEMORY_BASE;
+
+// Estructura empaquetada para enviar al ESP32 (sin paddings de compilador)
+typedef struct __attribute__((packed)) {
+    uint8_t header;     // Siempre 0xAA para validar trama
+    int temperatura;
+    int ppg_rojo;
+    int ppg_ir;
+    uint8_t footer;     // Siempre 0x55
+} EspPayload;
+
+
+int main(void) {
+    usleep(3000000); // Esperar que Core 1 y Core 2 arranquen primero
+    printf("\n=== CORE 3: Enlace SPI a ESP32 + PANTALLA Iniciado ===\n");
+
+    unsigned int ultimo_contador_leido = 0;
+
+    // Abrir el Mutex
+    alt_mutex_dev* mutex = altera_avalon_mutex_open(MUTEX_0_NAME);
+    if (!mutex) {
+        printf("[ERROR] Core 3 no pudo acceder al Mutex.\n");
+        while(1);
+    }
+
+    // --- CONFIGURACIÓN PANTALLA OLED ---
+    ALT_AVALON_I2C_DEV_t *i2c_oled = alt_avalon_i2c_open(I2C_PANTALLA_NAME);
+    if (!i2c_oled) {
+        printf("[ERROR] Core 3 no pudo acceder al I2C de la pantalla OLED.\n");
+    } else {
+        printf("[CORE 3] Inicializando Pantalla OLED...\n");
+        oled_init(i2c_oled);
+
+        // Encender la pantalla con un patrón de líneas (0x55) para verificar que sirve
+        oled_fill(i2c_oled, 0x55);
+        usleep(1000000); // Mantener el patrón 1 segundo
+
+        // Limpiar la pantalla dejándola en negro
+        oled_fill(i2c_oled, 0x00);
+        printf("[CORE 3] Pantalla OLED Lista.\n");
+    }
+    // -----------------------------------
+
+    // Inicializar Chip Select del ESP32 en ALTO (Inactivo)
+    IOWR_ALTERA_AVALON_PIO_DATA(PIO_1_BASE, 1);
+
+    EspPayload paquete_tx;
+    paquete_tx.header = 0xAA;
+    paquete_tx.footer = 0x55;
+
+    while (1) {
+        int hay_datos_nuevos = 0;
+
+        // --- LECTURA SEGURA ---
+        altera_avalon_mutex_lock(mutex, 1);
+        if (memoria_compartida->contador_muestras != ultimo_contador_leido) {
+
+            paquete_tx.temperatura = (int)memoria_compartida->temperatura;
+            paquete_tx.ppg_rojo    = memoria_compartida->ppg_rojo;
+            paquete_tx.ppg_ir      = memoria_compartida->ppg_ir;
+
+            ultimo_contador_leido = memoria_compartida->contador_muestras;
+            hay_datos_nuevos = 1;
+        }
+        altera_avalon_mutex_unlock(mutex);
+        // ----------------------
+
+        if (hay_datos_nuevos) {
+            // --- TRANSMISIÓN SPI AL ESP32 ---
+            // Flanco de bajada manual en CS
+            IOWR_ALTERA_AVALON_PIO_DATA(PIO_1_BASE, 0);
+
+            // Enviar la estructura cruda
+            alt_avalon_spi_command(SPI_0_BASE, 0, sizeof(EspPayload), (const alt_u8*)&paquete_tx, 0, NULL, 0);
+
+            // Flanco de subida manual en CS
+            IOWR_ALTERA_AVALON_PIO_DATA(PIO_1_BASE, 1);
+            // --------------------------------
+
+            printf("[CORE 3] Eco SPI Enviado -> Temp: %d | PPG_R: %d\n", paquete_tx.temperatura, paquete_tx.ppg_rojo);
+        }
+
+        // Pequeño retardo para no saturar el bus Avalon en caso de que no haya datos nuevos
+        usleep(10000);
+    }
+
+    return 0;
+}

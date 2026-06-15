@@ -1,0 +1,92 @@
+/*
+ * CORE 3: Enlace SPI Master -> ESP32-S3 (Prueba Eco)
+ */
+
+#include <stdio.h>
+#include <unistd.h>
+#include "system.h"
+#include "altera_avalon_spi_regs.h"
+#include "altera_avalon_spi.h"
+#include "altera_avalon_pio_regs.h"
+#include "altera_avalon_mutex.h"
+#include "io.h"
+
+typedef struct {
+    volatile unsigned int contador_muestras;
+    float temperatura;
+    float humedad;
+    short accel_x;
+    short accel_y;
+    short accel_z;
+    unsigned int ppg_rojo;
+    unsigned int ppg_ir;
+} BioprotecData;
+
+volatile BioprotecData* memoria_compartida = (BioprotecData*) SHARED_MEMORY_BASE;
+
+// Estructura empaquetada para enviar al ESP32 (sin paddings de compilador)
+typedef struct __attribute__((packed)) {
+    uint8_t header;     // Siempre 0xAA para validar trama
+    int temperatura;
+    int ppg_rojo;
+    int ppg_ir;
+    uint8_t footer;     // Siempre 0x55
+} EspPayload;
+
+int main(void) {
+    usleep(3000000); // Esperar que Core 1 y Core 2 arranquen primero
+    printf("\n=== CORE 3: Enlace SPI a ESP32 Iniciado ===\n");
+
+    unsigned int ultimo_contador_leido = 0;
+
+    alt_mutex_dev* mutex = altera_avalon_mutex_open(MUTEX_0_NAME);
+    if (!mutex) {
+        printf("[ERROR] Core 3 no pudo acceder al Mutex.\n");
+        while(1);
+    }
+
+    // Inicializar Chip Select del ESP32 en ALTO (Inactivo)
+    IOWR_ALTERA_AVALON_PIO_DATA(PIO_1_BASE, 1);
+
+    EspPayload paquete_tx;
+    paquete_tx.header = 0xAA;
+    paquete_tx.footer = 0x55;
+
+    while (1) {
+        int hay_datos_nuevos = 0;
+
+        // --- LECTURA SEGURA ---
+        altera_avalon_mutex_lock(mutex, 1);
+        if (memoria_compartida->contador_muestras != ultimo_contador_leido) {
+
+            paquete_tx.temperatura = (int)memoria_compartida->temperatura;
+            paquete_tx.ppg_rojo    = memoria_compartida->ppg_rojo;
+            paquete_tx.ppg_ir      = memoria_compartida->ppg_ir;
+
+            ultimo_contador_leido = memoria_compartida->contador_muestras;
+            hay_datos_nuevos = 1;
+        }
+        altera_avalon_mutex_unlock(mutex);
+        // ----------------------
+
+        if (hay_datos_nuevos) {
+            // --- TRANSMISIÓN SPI AL ESP32 ---
+            // Flanco de bajada manual en CS
+            IOWR_ALTERA_AVALON_PIO_DATA(PIO_1_BASE, 0);
+
+            // Enviar la estructura cruda
+            alt_avalon_spi_command(SPI_0_BASE, 0, sizeof(EspPayload), (const alt_u8*)&paquete_tx, 0, NULL, 0);
+
+            // Flanco de subida manual en CS
+            IOWR_ALTERA_AVALON_PIO_DATA(PIO_1_BASE, 1);
+            // --------------------------------
+
+            printf("[CORE 3] Eco SPI Enviado -> Temp: %d | PPG_R: %d\n", paquete_tx.temperatura, paquete_tx.ppg_rojo);
+        }
+
+        // Pequeño retardo para no saturar el bus Avalon en caso de que no haya datos nuevos
+        usleep(10000);
+    }
+
+    return 0;
+}

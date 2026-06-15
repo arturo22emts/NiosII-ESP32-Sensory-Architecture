@@ -1,0 +1,67 @@
+#include <stdio.h>
+#include <unistd.h>
+#include <string.h>  /* Necesario para strlen() */
+#include "system.h"
+#include "ff.h"
+#include "diskio.h"
+
+/* Objetos necesarios para FatFs */
+FATFS fs;       /* Objeto de sistema de archivos */
+FIL fil;        /* Objeto de archivo */
+FRESULT f_res;  /* Variable para almacenar resultados de FatFs */
+UINT bw;        /* Bytes escritos (Bytes Written) */
+
+int main(void)
+{
+    usleep(5000000); /* Espera para la terminal */
+
+    printf("\n==================================================\n");
+    printf("[INFO] Iniciando prueba completa: Escritura de archivo...\n");
+    printf("==================================================\n");
+
+    /* 1. Montar el sistema de archivos */
+    printf("[INFO] Intentando montar el volumen FAT32...\n");
+    f_res = f_mount(&fs, "", 1); /* El '1' fuerza el montaje inmediato */
+
+    if (f_res == FR_OK) {
+        printf("[OK] Sistema de archivos montado exitosamente.\n");
+
+        /* 2. Crear/Abrir un archivo llamado "EXITO.TXT" */
+        printf("[INFO] Creando archivo EXITO.TXT...\n");
+        f_res = f_open(&fil, "EXITO.TXT", FA_WRITE | FA_CREATE_ALWAYS);
+
+        if (f_res == FR_OK) {
+            printf("[OK] Archivo abierto.\n");
+
+            /* 3. Escribir datos en el archivo */
+            const char *texto = "¡Hola! Si estas leyendo esto en tu laptop, tu comunicacion SPI y FatFs en la FPGA funcionan perfecto. Felicidades!\r\n";
+            printf("[INFO] Escribiendo mensaje...\n");
+
+            f_res = f_write(&fil, texto, strlen(texto), &bw);
+
+            if (f_res == FR_OK && bw == strlen(texto)) {
+                printf("[OK] Se escribieron %d bytes.\n", bw);
+            } else {
+                printf("[ERROR] Fallo la escritura. Error FatFs: %d\n", f_res);
+            }
+
+            /* 4. Cerrar el archivo (CRÍTICO: Si no lo cierras, no se guarda en la SD) */
+            f_close(&fil);
+            printf("\n>>> [EXITO] PRUEBA FINALIZADA. <<<\n");
+            printf(">>> YA PUEDES EXTRAER LA MICRO SD Y REVISARLA EN TU LAPTOP <<<\n");
+
+        } else {
+            printf("[ERROR] No se pudo crear el archivo. Codigo FatFs: %d\n", f_res);
+        }
+    } else {
+        printf("[ERROR] Fallo el montaje del volumen. Codigo FatFs: %d\n", f_res);
+        printf("Asegurate de que la memoria MicroSD este formateada en FAT32 (no exFAT ni NTFS).\n");
+    }
+
+    /* Bucle infinito de retencion */
+    while(1) {
+        usleep(1000000);
+    }
+
+    return 0;
+}

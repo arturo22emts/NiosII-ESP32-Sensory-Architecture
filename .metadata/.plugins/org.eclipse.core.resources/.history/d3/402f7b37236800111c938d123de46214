@@ -1,0 +1,13 @@
+#include <stdio.h>
+
+int main(void) {
+    // El salto de línea (\n) suele forzar el envío del texto
+    printf("Hola mundo\n");
+
+    // Atrapar al procesador en un bucle infinito para evitar que termine
+    while(1) {
+        // El programa se queda aquí "viviendo" para siempre
+    }
+
+    return 0;
+}

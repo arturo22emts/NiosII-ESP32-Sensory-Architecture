@@ -1,0 +1,93 @@
+15:46:54 **** Incremental Build of configuration Nios II for project Core_3 ****
+make all 
+Info: Building ../Core_3_bsp/
+C:/Quartus_Prime17/nios2eds/bin/gnu/H-x86_64-mingw32/bin/make --no-print-directory -C ../Core_3_bsp/
+[BSP build complete]
+Info: Compiling hello_world.c to obj/default/hello_world.o
+nios2-elf-gcc -xc -MP -MMD -c -I../Core_3_bsp//HAL/inc -I../Core_3_bsp/ -I../Core_3_bsp//drivers/inc  -pipe -D__hal__ -DALT_NO_C_PLUS_PLUS -DALT_NO_INSTRUCTION_EMULATION -DSMALL_C_LIB -DALT_SINGLE_THREADED    -O0 -g -Wall   -mno-hw-div -mno-hw-mul -mno-hw-mulx -mgpopt=global  -o obj/default/hello_world.o hello_world.c
+Info: Linking Core_3.elf
+nios2-elf-g++  -T'../Core_3_bsp//linker.x' -msys-crt0='../Core_3_bsp//obj/HAL/src/crt0.o' -msys-lib=hal_bsp -L../Core_3_bsp/  -msmallc  -Wl,-Map=Core_3.map   -O0 -g -Wall   -mno-hw-div -mno-hw-mul -mno-hw-mulx -mgpopt=global  -o Core_3.elf obj/default/hello_world.o -lm -msys-lib=m
+nios2-elf-insert Core_3.elf --thread_model hal --cpu_name Core_3 --qsys true --simulation_enabled false --stderr_dev jtag_uart_1 --stdin_dev jtag_uart_1 --stdout_dev jtag_uart_1 --sopc_system_name prueba_1 --quartus_project_dir "C:/NIOS_2curso/Pruebas_I2C" --jdi ../..//output_files/prueba_i2c.jdi --sopcinfo C:/NIOS_2curso/Pruebas_I2C/software/Core_3_bsp/../../prueba_1.sopcinfo
+Info: (Core_3.elf) 29 KBytes program size (code + initialized data).
+Info:              29 KBytes free for stack + heap.
+Info: Creating Core_3.objdump
+nios2-elf-objdump --disassemble --syms --all-header --source Core_3.elf >Core_3.objdump
+[Core_3 build complete]
+20:52:43 **** Incremental Build of configuration Nios II for project pruebas_i2c ****
+make all 
+Info: Building ../pruebas_i2c_bsp/
+C:/Quartus_Prime17/nios2eds/bin/gnu/H-x86_64-mingw32/bin/make --no-print-directory -C ../pruebas_i2c_bsp/
+[BSP build complete]
+[pruebas_i2c build complete]
+20:53:20 **** Incremental Build of configuration Nios II for project Core_2 ****
+make all 
+Info: Building ../Core_2_bsp/
+C:/Quartus_Prime17/nios2eds/bin/gnu/H-x86_64-mingw32/bin/make --no-print-directory -C ../Core_2_bsp/
+[BSP build complete]
+[Core_2 build complete]
+20:54:00 **** Incremental Build of configuration Nios II for project Core_3 ****
+make all 
+Info: Building ../Core_3_bsp/
+C:/Quartus_Prime17/nios2eds/bin/gnu/H-x86_64-mingw32/bin/make --no-print-directory -C ../Core_3_bsp/
+[BSP build complete]
+[Core_3 build complete]
+21:05:21 **** Incremental Build of configuration Nios II for project Core_3 ****
+make all 
+Info: Building ../Core_3_bsp/
+C:/Quartus_Prime17/nios2eds/bin/gnu/H-x86_64-mingw32/bin/make --no-print-directory -C ../Core_3_bsp/
+[BSP build complete]
+[Core_3 build complete]
+21:25:09 **** Incremental Build of configuration Nios II for project pruebas_i2c ****
+make all 
+Info: Building ../pruebas_i2c_bsp/
+C:/Quartus_Prime17/nios2eds/bin/gnu/H-x86_64-mingw32/bin/make --no-print-directory -C ../pruebas_i2c_bsp/
+[BSP build complete]
+[pruebas_i2c build complete]
+21:25:39 **** Incremental Build of configuration Nios II for project Core_2 ****
+make all 
+Info: Building ../Core_2_bsp/
+C:/Quartus_Prime17/nios2eds/bin/gnu/H-x86_64-mingw32/bin/make --no-print-directory -C ../Core_2_bsp/
+[BSP build complete]
+[Core_2 build complete]
+21:26:06 **** Incremental Build of configuration Nios II for project Core_3 ****
+make all 
+Info: Building ../Core_3_bsp/
+C:/Quartus_Prime17/nios2eds/bin/gnu/H-x86_64-mingw32/bin/make --no-print-directory -C ../Core_3_bsp/
+[BSP build complete]
+[Core_3 build complete]
+21:38:14 **** Incremental Build of configuration Nios II for project pruebas_i2c ****
+make all 
+Info: Building ../pruebas_i2c_bsp/
+C:/Quartus_Prime17/nios2eds/bin/gnu/H-x86_64-mingw32/bin/make --no-print-directory -C ../pruebas_i2c_bsp/
+[BSP build complete]
+[pruebas_i2c build complete]
+21:38:45 **** Incremental Build of configuration Nios II for project Core_2 ****
+make all 
+Info: Building ../Core_2_bsp/
+C:/Quartus_Prime17/nios2eds/bin/gnu/H-x86_64-mingw32/bin/make --no-print-directory -C ../Core_2_bsp/
+[BSP build complete]
+[Core_2 build complete]
+21:39:42 **** Incremental Build of configuration Nios II for project Core_3 ****
+make all 
+Info: Building ../Core_3_bsp/
+C:/Quartus_Prime17/nios2eds/bin/gnu/H-x86_64-mingw32/bin/make --no-print-directory -C ../Core_3_bsp/
+[BSP build complete]
+[Core_3 build complete]
+01:27:36 **** Build of configuration Nios II for project pruebas_i2c ****
+make all 
+Info: Building ../pruebas_i2c_bsp/
+C:/Quartus_Prime17/nios2eds/bin/gnu/H-x86_64-mingw32/bin/make --no-print-directory -C ../pruebas_i2c_bsp/
+[BSP build complete]
+[pruebas_i2c build complete]
+01:28:07 **** Build of configuration Nios II for project Core_2 ****
+make all 
+Info: Building ../Core_2_bsp/
+C:/Quartus_Prime17/nios2eds/bin/gnu/H-x86_64-mingw32/bin/make --no-print-directory -C ../Core_2_bsp/
+[BSP build complete]
+[Core_2 build complete]
+01:28:39 **** Build of configuration Nios II for project Core_3 ****
+make all 
+Info: Building ../Core_3_bsp/
+C:/Quartus_Prime17/nios2eds/bin/gnu/H-x86_64-mingw32/bin/make --no-print-directory -C ../Core_3_bsp/
+[BSP build complete]
+[Core_3 build complete]

@@ -1,0 +1,185 @@
+/*
+ * CORE 3: Enlace SPI Master -> ESP32-S3 (Prueba Eco) + OLED SSD1306 + Print Total
+ */
+
+#include <stdio.h>
+#include <stdint.h>
+#include <unistd.h>
+#include "system.h"
+#include "altera_avalon_spi_regs.h"
+#include "altera_avalon_spi.h"
+#include "altera_avalon_pio_regs.h"
+#include "altera_avalon_mutex.h"
+#include "altera_avalon_i2c.h"
+#include "io.h"
+
+// --- DEFINICIONES Y FUNCIONES PARA LA PANTALLA OLED SSD1306 ---
+#define OLED_I2C_ADDR 0x3C
+
+void oled_send_cmd(ALT_AVALON_I2C_DEV_t *i2c_dev, uint8_t cmd) {
+    uint8_t buffer[2];
+    buffer[0] = 0x00;
+    buffer[1] = cmd;
+    alt_avalon_i2c_master_target_set(i2c_dev, OLED_I2C_ADDR);
+    alt_avalon_i2c_master_tx(i2c_dev, buffer, 2, ALT_AVALON_I2C_NO_INTERRUPTS);
+}
+
+void oled_send_data(ALT_AVALON_I2C_DEV_t *i2c_dev, uint8_t data) {
+    uint8_t buffer[2];
+    buffer[0] = 0x40;
+    buffer[1] = data;
+    alt_avalon_i2c_master_target_set(i2c_dev, OLED_I2C_ADDR);
+    alt_avalon_i2c_master_tx(i2c_dev, buffer, 2, ALT_AVALON_I2C_NO_INTERRUPTS);
+}
+
+void oled_init(ALT_AVALON_I2C_DEV_t *i2c_dev) {
+    oled_send_cmd(i2c_dev, 0xAE);
+    oled_send_cmd(i2c_dev, 0x20);
+    oled_send_cmd(i2c_dev, 0x10);
+    oled_send_cmd(i2c_dev, 0xB0);
+    oled_send_cmd(i2c_dev, 0xC8);
+    oled_send_cmd(i2c_dev, 0x00);
+    oled_send_cmd(i2c_dev, 0x10);
+    oled_send_cmd(i2c_dev, 0x40);
+    oled_send_cmd(i2c_dev, 0x81);
+    oled_send_cmd(i2c_dev, 0xFF);
+    oled_send_cmd(i2c_dev, 0xA1);
+    oled_send_cmd(i2c_dev, 0xA6);
+    oled_send_cmd(i2c_dev, 0xA8);
+    oled_send_cmd(i2c_dev, 0x3F);
+    oled_send_cmd(i2c_dev, 0xA4);
+    oled_send_cmd(i2c_dev, 0xD3);
+    oled_send_cmd(i2c_dev, 0x00);
+    oled_send_cmd(i2c_dev, 0xD5);
+    oled_send_cmd(i2c_dev, 0xF0);
+    oled_send_cmd(i2c_dev, 0xD9);
+    oled_send_cmd(i2c_dev, 0x22);
+    oled_send_cmd(i2c_dev, 0xDA);
+    oled_send_cmd(i2c_dev, 0x12);
+    oled_send_cmd(i2c_dev, 0xDB);
+    oled_send_cmd(i2c_dev, 0x20);
+    oled_send_cmd(i2c_dev, 0x8D);
+    oled_send_cmd(i2c_dev, 0x14);
+    oled_send_cmd(i2c_dev, 0xAF);
+}
+
+void oled_fill(ALT_AVALON_I2C_DEV_t *i2c_dev, uint8_t pattern) {
+    for (uint8_t page = 0; page < 8; page++) {
+        oled_send_cmd(i2c_dev, 0xB0 + page);
+        oled_send_cmd(i2c_dev, 0x00);
+        oled_send_cmd(i2c_dev, 0x10);
+        for (uint8_t col = 0; col < 128; col++) {
+            oled_send_data(i2c_dev, pattern);
+        }
+    }
+}
+// --------------------------------------------------------------
+
+typedef struct {
+    volatile unsigned int contador_muestras;
+    float temperatura;
+    float humedad;
+    short accel_x;
+    short accel_y;
+    short accel_z;
+    unsigned int ppg_rojo;
+    unsigned int ppg_ir;
+} BioprotecData;
+
+volatile BioprotecData* memoria_compartida = (BioprotecData*) SHARED_MEMORY_BASE;
+
+// Estructura empaquetada para enviar al ESP32
+typedef struct __attribute__((packed)) {
+    uint8_t header;
+    int temperatura;
+    int ppg_rojo;
+    int ppg_ir;
+    uint8_t footer;
+} EspPayload;
+
+
+int main(void) {
+    usleep(3000000);
+    printf("\n=== CORE 3: Enlace SPI a ESP32 + PANTALLA Iniciado ===\n");
+
+    unsigned int ultimo_contador_leido = 0;
+
+    // Estructura local para guardar todos los datos del Core 1 de forma segura
+    BioprotecData datos_locales;
+
+    alt_mutex_dev* mutex = altera_avalon_mutex_open(MUTEX_0_NAME);
+    if (!mutex) {
+        printf("[ERROR] Core 3 no pudo acceder al Mutex.\n");
+        while(1);
+    }
+
+    // --- CONFIGURACIÓN PANTALLA OLED ---
+    ALT_AVALON_I2C_DEV_t *i2c_oled = alt_avalon_i2c_open(I2C_PANTALLA_NAME);
+    if (!i2c_oled) {
+        printf("[ERROR] Core 3 no pudo acceder al I2C de la pantalla OLED.\n");
+    } else {
+        printf("[CORE 3] Inicializando Pantalla OLED...\n");
+        oled_init(i2c_oled);
+        oled_fill(i2c_oled, 0x55);
+        usleep(1000000);
+        oled_fill(i2c_oled, 0x00);
+        printf("[CORE 3] Pantalla OLED Lista.\n");
+    }
+    // -----------------------------------
+
+    IOWR_ALTERA_AVALON_PIO_DATA(PIO_1_BASE, 1);
+
+    EspPayload paquete_tx;
+    paquete_tx.header = 0xAA;
+    paquete_tx.footer = 0x55;
+
+    while (1) {
+        int hay_datos_nuevos = 0;
+
+        // --- LECTURA SEGURA DE TODOS LOS DATOS ---
+        altera_avalon_mutex_lock(mutex, 1);
+        if (memoria_compartida->contador_muestras != ultimo_contador_leido) {
+
+            // 1. Clonar toda la memoria compartida a nuestras variables locales
+            datos_locales.contador_muestras = memoria_compartida->contador_muestras;
+            datos_locales.temperatura       = memoria_compartida->temperatura;
+            datos_locales.humedad           = memoria_compartida->humedad;
+            datos_locales.accel_x           = memoria_compartida->accel_x;
+            datos_locales.accel_y           = memoria_compartida->accel_y;
+            datos_locales.accel_z           = memoria_compartida->accel_z;
+            datos_locales.ppg_rojo          = memoria_compartida->ppg_rojo;
+            datos_locales.ppg_ir            = memoria_compartida->ppg_ir;
+
+            // 2. Llenar el paquete SPI únicamente con lo que le interesa al ESP32
+            paquete_tx.temperatura = (int)datos_locales.temperatura;
+            paquete_tx.ppg_rojo    = datos_locales.ppg_rojo;
+            paquete_tx.ppg_ir      = datos_locales.ppg_ir;
+
+            ultimo_contador_leido = datos_locales.contador_muestras;
+            hay_datos_nuevos = 1;
+        }
+        altera_avalon_mutex_unlock(mutex);
+        // -----------------------------------------
+
+        if (hay_datos_nuevos) {
+            // --- TRANSMISIÓN SPI AL ESP32 ---
+            IOWR_ALTERA_AVALON_PIO_DATA(PIO_1_BASE, 0);
+            alt_avalon_spi_command(SPI_0_BASE, 0, sizeof(EspPayload), (const alt_u8*)&paquete_tx, 0, NULL, 0);
+            IOWR_ALTERA_AVALON_PIO_DATA(PIO_1_BASE, 1);
+            // --------------------------------
+
+            // --- IMPRESIÓN COMPLETA EN CONSOLA ---
+            printf("\n--- MUESTRA #%u RECIBIDA DEL CORE 1 ---\n", datos_locales.contador_muestras);
+            printf(" * Clima   -> Temp: %.2f C | Humedad: %.2f %%\n", datos_locales.temperatura, datos_locales.humedad);
+            printf(" * Accel   -> X: %d | Y: %d | Z: %d\n", datos_locales.accel_x, datos_locales.accel_y, datos_locales.accel_z);
+            printf(" * PPG     -> Rojo: %u | IR: %u\n", datos_locales.ppg_rojo, datos_locales.ppg_ir);
+            printf(" [SPI] Paquete enviado al ESP32.\n");
+            printf("-----------------------------------------\n");
+        }
+
+        // Pequeño retardo para no saturar el bus Avalon
+        usleep(10000);
+    }
+
+    return 0;
+}

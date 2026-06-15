@@ -1,0 +1,32 @@
+	component prueba_1 is
+		port (
+			clk_clk                          : in  std_logic := 'X'; -- clk
+			i2c_0_i2c_serial_sda_in          : in  std_logic := 'X'; -- sda_in
+			i2c_0_i2c_serial_scl_in          : in  std_logic := 'X'; -- scl_in
+			i2c_0_i2c_serial_sda_oe          : out std_logic;        -- sda_oe
+			i2c_0_i2c_serial_scl_oe          : out std_logic;        -- scl_oe
+			i2c_1_i2c_serial_sda_in          : in  std_logic := 'X'; -- sda_in
+			i2c_1_i2c_serial_scl_in          : in  std_logic := 'X'; -- scl_in
+			i2c_1_i2c_serial_sda_oe          : out std_logic;        -- sda_oe
+			i2c_1_i2c_serial_scl_oe          : out std_logic;        -- scl_oe
+			i2c_2_i2c_serial_sda_in          : in  std_logic := 'X'; -- sda_in
+			i2c_2_i2c_serial_scl_in          : in  std_logic := 'X'; -- scl_in
+			i2c_2_i2c_serial_sda_oe          : out std_logic;        -- sda_oe
+			i2c_2_i2c_serial_scl_oe          : out std_logic;        -- scl_oe
+			i2c_pantalla_i2c_serial_sda_in   : in  std_logic := 'X'; -- sda_in
+			i2c_pantalla_i2c_serial_scl_in   : in  std_logic := 'X'; -- scl_in
+			i2c_pantalla_i2c_serial_sda_oe   : out std_logic;        -- sda_oe
+			i2c_pantalla_i2c_serial_scl_oe   : out std_logic;        -- scl_oe
+			pio_0_external_connection_export : out std_logic;        -- export
+			pio_1_external_connection_export : out std_logic;        -- export
+			spi_0_external_MISO              : in  std_logic := 'X'; -- MISO
+			spi_0_external_MOSI              : out std_logic;        -- MOSI
+			spi_0_external_SCLK              : out std_logic;        -- SCLK
+			spi_0_external_SS_n              : out std_logic;        -- SS_n
+			spi_sd_external_MISO             : in  std_logic := 'X'; -- MISO
+			spi_sd_external_MOSI             : out std_logic;        -- MOSI
+			spi_sd_external_SCLK             : out std_logic;        -- SCLK
+			spi_sd_external_SS_n             : out std_logic         -- SS_n
+		);
+	end component prueba_1;
+

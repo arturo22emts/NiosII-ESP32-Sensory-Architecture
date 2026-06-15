@@ -1,0 +1,59 @@
+#include <stdio.h>
+#include <unistd.h>
+#include "system.h"
+#include "ff.h"      /* FUNDAMENTAL: Define los tipos BYTE, UINT, LBA_t */
+#include "diskio.h"  /* Ahora si puede usar las variables de arriba */
+
+int main(void)
+{
+    /* Retardo de 5 segundos para asegurar la conexion de la terminal Nios II */
+    usleep(5000000);
+
+    printf("\n==================================================\n");
+    printf("[INFO] Core 2 - Iniciando prueba de hardware SD...\n");
+    printf("==================================================\n");
+
+    printf("[INFO] Enviando secuencia de inicio SPI...\n");
+
+    /* Prueba de inicializacion (Drive 0) */
+    DSTATUS status = disk_initialize(0);
+
+    if (status == 0) {
+        printf("[OK] Tarjeta SD inicializada correctamente.\n");
+
+        /* Prueba de lectura fisica (Sector 0 - MBR) */
+        BYTE buffer[512];
+        printf("[INFO] Intentando leer el sector 0...\n");
+        DRESULT read_res = disk_read(0, buffer, 0, 1);
+
+        if (read_res == RES_OK) {
+            printf("[OK] Lectura exitosa. Primeros 8 bytes:\n");
+            printf("       ");
+            for(int i = 0; i < 8; i++) {
+                printf("0x%02X ", buffer[i]);
+            }
+            printf("\n");
+
+            /* Comprobar firma de disco estandar (Boot Signature) */
+            if (buffer[510] == 0x55 && buffer[511] == 0xAA) {
+                 printf("[OK] Firma de disco valida (0x55 0xAA) encontrada.\n");
+            } else {
+                 printf("[WARN] No se encontro firma de disco estandar.\n");
+            }
+        } else {
+            printf("[ERROR] Fallo la lectura del sector. Codigo: %d\n", read_res);
+        }
+    } else {
+        printf("[ERROR] Fallo la inicializacion. Estado: %d\n", status);
+        printf("[INFO] Verifique conexiones (MISO, MOSI, SCK, CS) y voltaje.\n");
+    }
+
+    printf("\n[INFO] Prueba finalizada. Core 2 en modo de espera.\n");
+
+    /* Bucle infinito de retencion del procesador */
+    while(1) {
+        usleep(1000000);
+    }
+
+    return 0;
+}

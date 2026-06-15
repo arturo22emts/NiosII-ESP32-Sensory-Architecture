@@ -1,0 +1,58 @@
+/*
+ * CORE 3: Prueba de Eco SPI Master -> ESP32-S3
+ */
+
+#include <stdio.h>
+#include <unistd.h>
+#include "system.h"
+#include "altera_avalon_spi_regs.h"
+#include "altera_avalon_spi.h"
+#include "altera_avalon_pio_regs.h"
+#include "io.h"
+
+// Estructura empaquetada para evitar que el compilador inserte bytes vacíos (padding)
+typedef struct __attribute__((packed)) {
+    uint8_t header;     // Marcador de inicio (0xAA)
+    int contador;       // Dato incremental para verificar pérdidas
+    float dummy_temp;   // Dato flotante de prueba
+    uint8_t footer;     // Marcador de fin (0x55)
+} EcoPayload;
+
+int main(void) {
+    // Esperar a que el hardware se estabilice
+    usleep(1000000);
+    printf("\n=== CORE 3: Prueba de Eco SPI Iniciada ===\n");
+
+    // Inicializar el Chip Select (CS) manual en ALTO (Bus inactivo)
+    IOWR_ALTERA_AVALON_PIO_DATA(PIO_1_BASE, 1);
+
+    EcoPayload paquete_tx;
+    paquete_tx.header = 0xAA;
+    paquete_tx.contador = 0;
+    paquete_tx.dummy_temp = 36.5;
+    paquete_tx.footer = 0x55;
+
+    while (1) {
+        // --- TRANSACCIÓN SPI ---
+        // 1. Flanco de bajada: Le indica al DMA del ESP32 que prepare su buffer
+        IOWR_ALTERA_AVALON_PIO_DATA(PIO_1_BASE, 0);
+
+        // 2. Transmisión síncrona (Bloqueante hasta que salgan todos los bytes)
+        alt_avalon_spi_command(SPI_0_BASE, 0, sizeof(EcoPayload), (const alt_u8*)&paquete_tx, 0, NULL, 0);
+
+        // 3. Flanco de subida: Le indica al ESP32 que la trama terminó
+        IOWR_ALTERA_AVALON_PIO_DATA(PIO_1_BASE, 1);
+        // -----------------------
+
+        printf("[CORE 3] Eco Enviado -> Contador: %d | Temp: %.2f\n", paquete_tx.contador, paquete_tx.dummy_temp);
+
+        // Incrementar valores para la siguiente trama
+        paquete_tx.contador++;
+        paquete_tx.dummy_temp += 0.1;
+
+        // Enviar 1 vez por segundo para depuración visual en la consola
+        usleep(1000000);
+    }
+
+    return 0;
+}

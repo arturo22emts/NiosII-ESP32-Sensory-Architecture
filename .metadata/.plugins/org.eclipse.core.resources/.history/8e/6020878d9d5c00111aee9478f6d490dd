@@ -1,0 +1,13 @@
+#include <stdio.h>
+#include <unistd.h> /* Libreria para usar la funcion usleep (delay) */
+
+int main(void)
+{
+    /* Bucle infinito para no darle oportunidad de apagarse */
+    while(1) {
+        printf("¡El Core 2 esta vivo y el JTAG UART funciona perfectamente!\n");
+        usleep(1000000); /* Retardo de 1 segundo (1,000,000 microsegundos) */
+    }
+
+    return 0;
+}

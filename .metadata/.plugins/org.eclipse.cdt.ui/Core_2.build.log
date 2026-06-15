@@ -1,0 +1,9 @@
+01:28:07 **** Build of configuration Nios II for project Core_2 ****
+make all 
+Info: Building ../Core_2_bsp/
+C:/Quartus_Prime17/nios2eds/bin/gnu/H-x86_64-mingw32/bin/make --no-print-directory -C ../Core_2_bsp/
+[BSP build complete]
+[Core_2 build complete]
+
+01:28:07 Build Finished (took 700ms)
+

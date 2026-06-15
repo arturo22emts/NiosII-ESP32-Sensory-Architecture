@@ -1,0 +1,9 @@
+01:27:36 **** Build of configuration Nios II for project pruebas_i2c ****
+make all 
+Info: Building ../pruebas_i2c_bsp/
+C:/Quartus_Prime17/nios2eds/bin/gnu/H-x86_64-mingw32/bin/make --no-print-directory -C ../pruebas_i2c_bsp/
+[BSP build complete]
+[pruebas_i2c build complete]
+
+01:27:37 Build Finished (took 778ms)
+

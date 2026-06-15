@@ -1,0 +1,235 @@
+/*
+ * CORE 3: Enlace SPI Master -> ESP32-S3 (Prueba Eco) + OLED SSD1306 con Textos
+ */
+
+#include <stdio.h>
+#include <stdint.h>
+#include <unistd.h>
+#include "system.h"
+#include "altera_avalon_spi_regs.h"
+#include "altera_avalon_spi.h"
+#include "altera_avalon_pio_regs.h"
+#include "altera_avalon_mutex.h"
+#include "altera_avalon_i2c.h"
+#include "io.h"
+
+// --- DEFINICIONES Y FUNCIONES PARA LA PANTALLA OLED SSD1306 ---
+#define OLED_I2C_ADDR 0x3C
+
+// Tabla de fuente ASCII básica 5x7 (Del espacio ' ' al '~')
+static const uint8_t font5x7[96][5] = {
+    {0x00,0x00,0x00,0x00,0x00}, {0x00,0x00,0x5F,0x00,0x00}, {0x00,0x07,0x00,0x07,0x00}, {0x14,0x7F,0x14,0x7F,0x14},
+    {0x24,0x2A,0x7F,0x2A,0x12}, {0x23,0x13,0x08,0x64,0x62}, {0x36,0x49,0x55,0x22,0x50}, {0x00,0x05,0x03,0x00,0x00},
+    {0x00,0x1C,0x22,0x41,0x00}, {0x00,0x41,0x22,0x1C,0x00}, {0x14,0x08,0x3E,0x08,0x14}, {0x08,0x08,0x3E,0x08,0x08},
+    {0x00,0x50,0x30,0x00,0x00}, {0x08,0x08,0x08,0x08,0x08}, {0x00,0x60,0x60,0x00,0x00}, {0x20,0x10,0x08,0x04,0x02},
+    {0x3E,0x51,0x49,0x45,0x3E}, {0x00,0x42,0x7F,0x40,0x00}, {0x42,0x61,0x51,0x49,0x46}, {0x21,0x41,0x45,0x4B,0x31},
+    {0x18,0x14,0x12,0x7F,0x10}, {0x27,0x45,0x45,0x45,0x39}, {0x3C,0x4A,0x49,0x49,0x30}, {0x01,0x71,0x09,0x05,0x03},
+    {0x36,0x49,0x49,0x49,0x36}, {0x06,0x49,0x49,0x29,0x1E}, {0x00,0x36,0x36,0x00,0x00}, {0x00,0x56,0x36,0x00,0x00},
+    {0x08,0x14,0x22,0x41,0x00}, {0x14,0x14,0x14,0x14,0x14}, {0x00,0x41,0x22,0x14,0x08}, {0x02,0x01,0x51,0x09,0x06},
+    {0x32,0x49,0x79,0x41,0x3E}, {0x7E,0x11,0x11,0x11,0x7E}, {0x7F,0x49,0x49,0x49,0x36}, {0x3E,0x41,0x41,0x41,0x22},
+    {0x7F,0x41,0x41,0x22,0x1C}, {0x7F,0x49,0x49,0x49,0x41}, {0x7F,0x09,0x09,0x09,0x01}, {0x3E,0x41,0x49,0x49,0x7A},
+    {0x7F,0x08,0x08,0x08,0x7F}, {0x00,0x41,0x7F,0x41,0x00}, {0x20,0x40,0x41,0x3F,0x01}, {0x7F,0x08,0x14,0x22,0x41},
+    {0x7F,0x40,0x40,0x40,0x40}, {0x7F,0x02,0x0C,0x02,0x7F}, {0x7F,0x04,0x08,0x10,0x7F}, {0x3E,0x41,0x41,0x41,0x3E},
+    {0x7F,0x09,0x09,0x09,0x06}, {0x3E,0x41,0x51,0x21,0x5E}, {0x7F,0x09,0x19,0x29,0x46}, {0x46,0x49,0x49,0x49,0x31},
+    {0x01,0x01,0x7F,0x01,0x01}, {0x3F,0x40,0x40,0x40,0x3F}, {0x1F,0x20,0x40,0x20,0x1F}, {0x3F,0x40,0x38,0x40,0x3F},
+    {0x63,0x14,0x08,0x14,0x63}, {0x07,0x08,0x70,0x08,0x07}, {0x61,0x51,0x49,0x45,0x43}, {0x00,0x7F,0x41,0x41,0x00},
+    {0x02,0x04,0x08,0x10,0x20}, {0x00,0x41,0x41,0x7F,0x00}, {0x04,0x02,0x01,0x02,0x04}, {0x40,0x40,0x40,0x40,0x40},
+    {0x00,0x01,0x02,0x04,0x00}, {0x20,0x54,0x54,0x54,0x78}, {0x7F,0x48,0x44,0x44,0x38}, {0x38,0x44,0x44,0x44,0x20},
+    {0x38,0x44,0x44,0x48,0x7F}, {0x38,0x54,0x54,0x54,0x18}, {0x08,0x7E,0x09,0x01,0x02}, {0x0C,0x52,0x52,0x52,0x3E},
+    {0x7F,0x08,0x04,0x04,0x78}, {0x00,0x44,0x7D,0x40,0x00}, {0x20,0x40,0x44,0x3D,0x00}, {0x7F,0x10,0x28,0x44,0x00},
+    {0x00,0x41,0x7F,0x40,0x00}, {0x7C,0x04,0x18,0x04,0x78}, {0x7C,0x08,0x04,0x04,0x78}, {0x38,0x44,0x44,0x44,0x38},
+    {0x7C,0x14,0x14,0x14,0x08}, {0x08,0x14,0x14,0x18,0x7C}, {0x7C,0x08,0x04,0x04,0x08}, {0x48,0x54,0x54,0x54,0x20},
+    {0x04,0x3F,0x44,0x40,0x20}, {0x3C,0x40,0x40,0x20,0x7C}, {0x1C,0x20,0x40,0x20,0x1C}, {0x3C,0x40,0x30,0x40,0x3C},
+    {0x44,0x28,0x10,0x28,0x44}, {0x0C,0x50,0x50,0x50,0x3C}, {0x44,0x64,0x54,0x4C,0x44}, {0x00,0x08,0x36,0x41,0x00},
+    {0x00,0x00,0x7F,0x00,0x00}, {0x00,0x41,0x36,0x08,0x00}, {0x10,0x08,0x08,0x10,0x08}, {0x00,0x00,0x00,0x00,0x00}
+};
+
+void oled_send_cmd(ALT_AVALON_I2C_DEV_t *i2c_dev, uint8_t cmd) {
+    uint8_t buffer[2] = {0x00, cmd};
+    alt_avalon_i2c_master_target_set(i2c_dev, OLED_I2C_ADDR);
+    alt_avalon_i2c_master_tx(i2c_dev, buffer, 2, ALT_AVALON_I2C_NO_INTERRUPTS);
+}
+
+void oled_send_data(ALT_AVALON_I2C_DEV_t *i2c_dev, uint8_t data) {
+    uint8_t buffer[2] = {0x40, data};
+    alt_avalon_i2c_master_target_set(i2c_dev, OLED_I2C_ADDR);
+    alt_avalon_i2c_master_tx(i2c_dev, buffer, 2, ALT_AVALON_I2C_NO_INTERRUPTS);
+}
+
+// Colocar el cursor en la "página" (línea horizontal 0-7) y columna (0-127)
+void oled_set_cursor(ALT_AVALON_I2C_DEV_t *i2c_dev, uint8_t page, uint8_t col) {
+    oled_send_cmd(i2c_dev, 0xB0 + (page & 0x07));
+    oled_send_cmd(i2c_dev, col & 0x0F);
+    oled_send_cmd(i2c_dev, 0x10 | (col >> 4));
+}
+
+// Imprimir un solo carácter
+void oled_print_char(ALT_AVALON_I2C_DEV_t *i2c_dev, char c) {
+    if (c < 32 || c > 126) c = ' '; // Rango válido
+    for (uint8_t i = 0; i < 5; i++) {
+        oled_send_data(i2c_dev, font5x7[c - 32][i]);
+    }
+    oled_send_data(i2c_dev, 0x00); // Espacio entre letras
+}
+
+// Imprimir una cadena de texto
+void oled_print_str(ALT_AVALON_I2C_DEV_t *i2c_dev, const char *str) {
+    while (*str) {
+        oled_print_char(i2c_dev, *str++);
+    }
+}
+
+void oled_init(ALT_AVALON_I2C_DEV_t *i2c_dev) {
+    oled_send_cmd(i2c_dev, 0xAE);
+    oled_send_cmd(i2c_dev, 0x20); oled_send_cmd(i2c_dev, 0x10);
+    oled_send_cmd(i2c_dev, 0xB0); oled_send_cmd(i2c_dev, 0xC8);
+    oled_send_cmd(i2c_dev, 0x00); oled_send_cmd(i2c_dev, 0x10);
+    oled_send_cmd(i2c_dev, 0x40); oled_send_cmd(i2c_dev, 0x81);
+    oled_send_cmd(i2c_dev, 0xFF); oled_send_cmd(i2c_dev, 0xA1);
+    oled_send_cmd(i2c_dev, 0xA6); oled_send_cmd(i2c_dev, 0xA8);
+    oled_send_cmd(i2c_dev, 0x3F); oled_send_cmd(i2c_dev, 0xA4);
+    oled_send_cmd(i2c_dev, 0xD3); oled_send_cmd(i2c_dev, 0x00);
+    oled_send_cmd(i2c_dev, 0xD5); oled_send_cmd(i2c_dev, 0xF0);
+    oled_send_cmd(i2c_dev, 0xD9); oled_send_cmd(i2c_dev, 0x22);
+    oled_send_cmd(i2c_dev, 0xDA); oled_send_cmd(i2c_dev, 0x12);
+    oled_send_cmd(i2c_dev, 0xDB); oled_send_cmd(i2c_dev, 0x20);
+    oled_send_cmd(i2c_dev, 0x8D); oled_send_cmd(i2c_dev, 0x14);
+    oled_send_cmd(i2c_dev, 0xAF);
+}
+
+void oled_fill(ALT_AVALON_I2C_DEV_t *i2c_dev, uint8_t pattern) {
+    for (uint8_t page = 0; page < 8; page++) {
+        oled_set_cursor(i2c_dev, page, 0);
+        for (uint8_t col = 0; col < 128; col++) {
+            oled_send_data(i2c_dev, pattern);
+        }
+    }
+}
+// --------------------------------------------------------------
+
+typedef struct {
+    volatile unsigned int contador_muestras;
+    float temperatura;
+    float humedad;
+    short accel_x;
+    short accel_y;
+    short accel_z;
+    unsigned int ppg_rojo;
+    unsigned int ppg_ir;
+} BioprotecData;
+
+volatile BioprotecData* memoria_compartida = (BioprotecData*) SHARED_MEMORY_BASE;
+
+// Estructura empaquetada para enviar al ESP32
+typedef struct __attribute__((packed)) {
+    uint8_t header;
+    int temperatura;
+    int ppg_rojo;
+    int ppg_ir;
+    uint8_t footer;
+} EspPayload;
+
+
+int main(void) {
+    usleep(3000000);
+    printf("\n=== CORE 3: Enlace SPI a ESP32 + PANTALLA Iniciado ===\n");
+
+    unsigned int ultimo_contador_leido = 0;
+
+    // Estructura local para guardar todos los datos del Core 1 de forma segura
+    BioprotecData datos_locales;
+
+    alt_mutex_dev* mutex = altera_avalon_mutex_open(MUTEX_0_NAME);
+    if (!mutex) {
+        printf("[ERROR] Core 3 no pudo acceder al Mutex.\n");
+        while(1);
+    }
+
+    // --- CONFIGURACIÓN PANTALLA OLED ---
+    ALT_AVALON_I2C_DEV_t *i2c_oled = alt_avalon_i2c_open(I2C_PANTALLA_NAME);
+    if (!i2c_oled) {
+        printf("[ERROR] Core 3 no pudo acceder al I2C de la pantalla OLED.\n");
+    } else {
+        printf("[CORE 3] Inicializando Pantalla OLED...\n");
+        oled_init(i2c_oled);
+        oled_fill(i2c_oled, 0x00); // Limpiar pantalla en negro
+
+        // Imprimir título estático
+        oled_set_cursor(i2c_oled, 0, 0);
+        oled_print_str(i2c_oled, "== Bioprotec ==");
+        printf("[CORE 3] Pantalla OLED Lista.\n");
+    }
+    // -----------------------------------
+
+    IOWR_ALTERA_AVALON_PIO_DATA(PIO_1_BASE, 1);
+
+    EspPayload paquete_tx;
+    paquete_tx.header = 0xAA;
+    paquete_tx.footer = 0x55;
+
+    // Buffer de texto para la pantalla OLED
+    char texto_oled[32];
+
+    while (1) {
+        int hay_datos_nuevos = 0;
+
+        // --- LECTURA SEGURA DE TODOS LOS DATOS ---
+        altera_avalon_mutex_lock(mutex, 1);
+        if (memoria_compartida->contador_muestras != ultimo_contador_leido) {
+
+            // 1. Clonar toda la memoria compartida a variables locales
+            datos_locales.contador_muestras = memoria_compartida->contador_muestras;
+            datos_locales.temperatura       = memoria_compartida->temperatura;
+            datos_locales.humedad           = memoria_compartida->humedad;
+            datos_locales.accel_x           = memoria_compartida->accel_x;
+            datos_locales.accel_y           = memoria_compartida->accel_y;
+            datos_locales.accel_z           = memoria_compartida->accel_z;
+            datos_locales.ppg_rojo          = memoria_compartida->ppg_rojo;
+            datos_locales.ppg_ir            = memoria_compartida->ppg_ir;
+
+            // 2. Llenar el paquete SPI únicamente con lo que le interesa al ESP32
+            paquete_tx.temperatura = (int)datos_locales.temperatura;
+            paquete_tx.ppg_rojo    = datos_locales.ppg_rojo;
+            paquete_tx.ppg_ir      = datos_locales.ppg_ir;
+
+            ultimo_contador_leido = datos_locales.contador_muestras;
+            hay_datos_nuevos = 1;
+        }
+        altera_avalon_mutex_unlock(mutex);
+        // -----------------------------------------
+
+        if (hay_datos_nuevos) {
+            // --- TRANSMISIÓN SPI AL ESP32 ---
+            IOWR_ALTERA_AVALON_PIO_DATA(PIO_1_BASE, 0);
+            alt_avalon_spi_command(SPI_0_BASE, 0, sizeof(EspPayload), (const alt_u8*)&paquete_tx, 0, NULL, 0);
+            IOWR_ALTERA_AVALON_PIO_DATA(PIO_1_BASE, 1);
+            // --------------------------------
+
+            // --- IMPRESIÓN ORIGINAL EN CONSOLA ---
+            printf("[CORE 3] Eco SPI Enviado -> Temp: %d | PPG_R: %d\n", paquete_tx.temperatura, paquete_tx.ppg_rojo);
+
+            // --- ACTUALIZACIÓN DE PANTALLA OLED ---
+            if (i2c_oled) {
+                // Linea 2 (Página 2): Temperatura
+                oled_set_cursor(i2c_oled, 2, 0);
+                sprintf(texto_oled, "Temp: %.2f C    ", datos_locales.temperatura);
+                oled_print_str(i2c_oled, texto_oled);
+
+                // Linea 4 (Página 4): Humedad
+                oled_set_cursor(i2c_oled, 4, 0);
+                sprintf(texto_oled, "Hum:  %.2f %%    ", datos_locales.humedad);
+                oled_print_str(i2c_oled, texto_oled);
+
+                // Linea 6 (Página 6): PPG Rojo
+                oled_set_cursor(i2c_oled, 6, 0);
+                sprintf(texto_oled, "PPG_R: %u      ", datos_locales.ppg_rojo);
+                oled_print_str(i2c_oled, texto_oled);
+            }
+        }
+
+        // Pequeño retardo para no saturar el bus Avalon
+        usleep(10000);
+    }
+
+    return 0;
+}

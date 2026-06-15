@@ -1,0 +1,69 @@
+/*
+ * CORE 3: Prueba de Eco SPI Master -> ESP32-S3 (Optimizado para Nios II Tiny)
+ */
+
+#include <stdio.h>
+#include <unistd.h>
+#include <stdint.h>  // Librería para resolución de uint8_t
+#include "system.h"
+#include "altera_avalon_spi_regs.h"
+#include "altera_avalon_spi.h"
+#include "altera_avalon_pio_regs.h"
+#include "io.h"
+
+// Estructura empaquetada (Hardware-Software Co-Design: Alineación de bytes estricta)
+// Esto evita la inferencia de "padding" (bytes de relleno) por el compilador GCC.
+typedef struct __attribute__((packed)) {
+    uint8_t header;     // Marcador de inicio (0xAA)
+    int contador;       // Dato incremental para verificar pérdidas
+    float dummy_temp;   // Dato flotante de prueba
+    uint8_t footer;     // Marcador de fin (0x55)
+} EcoPayload;
+
+int main(void) {
+    // 1. Prueba de vida inmediata (Heartbeat) para depuración JTAG
+    printf("LATIDO CORE 3: Procesador ejecutando instrucciones...\n");
+
+    // 2. Esperar estabilización del hardware (PLLs y buses externos)
+    usleep(1000000);
+    printf("=== CORE 3: Prueba de Eco SPI Iniciada ===\n");
+
+    // 3. Inicializar el Chip Select (CS) manual en ALTO (Bus inactivo)
+    IOWR_ALTERA_AVALON_PIO_DATA(PIO_1_BASE, 1);
+
+    EcoPayload paquete_tx;
+    paquete_tx.header = 0xAA;
+    paquete_tx.contador = 0;
+    paquete_tx.dummy_temp = 36.5;
+    paquete_tx.footer = 0x55;
+
+    while (1) {
+        // --- TRANSACCIÓN SPI ---
+        // Flanco de bajada: Le indica al DMA del ESP32 que sincronice su reloj (CDC)
+        IOWR_ALTERA_AVALON_PIO_DATA(PIO_1_BASE, 0);
+
+        // Transmisión síncrona en el bus Avalon-MM
+        alt_avalon_spi_command(SPI_0_BASE, 0, sizeof(EcoPayload), (const alt_u8*)&paquete_tx, 0, NULL, 0);
+
+        // Flanco de subida: Indica fin de trama
+        IOWR_ALTERA_AVALON_PIO_DATA(PIO_1_BASE, 1);
+        // -----------------------
+
+        // --- EXTRACCIÓN MANUAL DE DECIMALES ---
+        // Garantiza el uso exclusivo de la ALU de enteros, evitando excepciones por FPU
+        int t_ent = (int)paquete_tx.dummy_temp;
+        int t_dec = (int)((paquete_tx.dummy_temp - t_ent) * 100);
+
+        printf("[CORE 3] Eco Enviado -> Contador: %d | Temp: %d.%02d\n",
+               paquete_tx.contador, t_ent, t_dec);
+
+        // Incrementar valores para la siguiente trama
+        paquete_tx.contador++;
+        paquete_tx.dummy_temp += 0.1;
+
+        // Retardo para trazabilidad visual
+        usleep(1000000);
+    }
+
+    return 0;
+}

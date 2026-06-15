@@ -1,0 +1,91 @@
+/*
+ * Lector Dual: SHT31 (i2c_0) y ADXL345 (i2c_1)
+ */
+
+#include <stdio.h>
+#include <unistd.h>
+#include "system.h"
+#include "altera_avalon_i2c.h"
+
+#define SHT31_ADDR 0x44
+#define ADXL345_ADDR 0x53
+
+int main()
+{
+  printf("Iniciando sistema Multi-Sensor...\n");
+
+  // 1. Instanciar y abrir ambos periféricos I2C
+  ALT_AVALON_I2C_DEV_t *i2c_sht;
+  ALT_AVALON_I2C_DEV_t *i2c_adxl;
+
+  i2c_sht  = alt_avalon_i2c_open(I2C_0_NAME);
+  i2c_adxl = alt_avalon_i2c_open(I2C_1_NAME);
+
+  if (i2c_sht == NULL || i2c_adxl == NULL) {
+      printf("Error: No se pudieron abrir los modulos I2C.\n");
+      return -1;
+  }
+
+  // 2. Configurar las direcciones objetivo
+  alt_avalon_i2c_master_target_set(i2c_sht, SHT31_ADDR);
+  alt_avalon_i2c_master_target_set(i2c_adxl, ADXL345_ADDR);
+
+  // 3. SECUENCIA DE ENCENDIDO ADXL345 (Registro 0x2D = 0x08)
+  alt_u8 init_adxl[2] = {0x2D, 0x08};
+  alt_avalon_i2c_master_tx(i2c_adxl, init_adxl, 2, ALT_AVALON_I2C_NO_INTERRUPTS);
+  usleep(15000); // Esperar a que el ADXL345 despierte
+
+  // Buffers compartidos para comandos y recepción
+  alt_u8 cmd_sht[2] = {0x24, 0x00};
+  alt_u8 cmd_adxl[1] = {0x32}; // Registro DATAX0
+
+  alt_u8 rx_sht[6];
+  alt_u8 rx_adxl[6];
+
+  printf("Sensores configurados. Iniciando lectura continua...\n\n");
+
+  while (1)
+  {
+      // ==========================================
+      // LECTURA DEL SHT31 (Temperatura y Humedad)
+      // ==========================================
+      alt_avalon_i2c_master_tx(i2c_sht, cmd_sht, 2, ALT_AVALON_I2C_NO_INTERRUPTS);
+      usleep(15000); // Tiempo de conversión SHT31
+
+      if (alt_avalon_i2c_master_rx(i2c_sht, rx_sht, 6, ALT_AVALON_I2C_NO_INTERRUPTS) == ALT_AVALON_I2C_SUCCESS) {
+          alt_u16 temp_raw = (rx_sht[0] << 8) | rx_sht[1];
+          alt_u16 hum_raw  = (rx_sht[3] << 8) | rx_sht[4];
+
+          float temp = -45.0 + (175.0 * ((float)temp_raw / 65535.0));
+          float hum = 100.0 * ((float)hum_raw / 65535.0);
+
+          int t_ent = (int)temp; int t_dec = (int)((temp - t_ent) * 100);
+          int h_ent = (int)hum;  int h_dec = (int)((hum - h_ent) * 100);
+
+          printf("[SHT31] Temp: %d.%02d C | Hum: %d.%02d %%  ||  ", t_ent, t_dec, h_ent, h_dec);
+      } else {
+          printf("[SHT31] Error de lectura  ||  ");
+      }
+
+      // ==========================================
+      // LECTURA DEL ADXL345 (Acelerómetro)
+      // ==========================================
+      alt_avalon_i2c_master_tx(i2c_adxl, cmd_adxl, 1, ALT_AVALON_I2C_NO_INTERRUPTS);
+
+      if (alt_avalon_i2c_master_rx(i2c_adxl, rx_adxl, 6, ALT_AVALON_I2C_NO_INTERRUPTS) == ALT_AVALON_I2C_SUCCESS) {
+          // El ADXL345 manda LSB primero, luego MSB
+          short x = (rx_adxl[1] << 8) | rx_adxl[0];
+          short y = (rx_adxl[3] << 8) | rx_adxl[2];
+          short z = (rx_adxl[5] << 8) | rx_adxl[4];
+
+          printf("[ADXL345] X: %6d | Y: %6d | Z: %6d\n", x, y, z);
+      } else {
+          printf("[ADXL345] Error de lectura\n");
+      }
+
+      // Esperar medio segundo antes de la siguiente lectura global
+      usleep(500000);
+  }
+
+  return 0;
+}

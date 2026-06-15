@@ -1,0 +1,6 @@
+16:27:10 **** Clean-only build of configuration Nios II for project pruebas_i2c_bsp ****
+make clean 
+[BSP clean complete]
+
+16:27:10 Build Finished (took 236ms)
+
